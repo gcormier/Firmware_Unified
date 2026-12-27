@@ -51,6 +51,7 @@
 #include "driver/gpio.h"
 #include "od_hal_time.h"
 #include "od_hal_sleep.h"
+#include "od_battery_guard.h"
 #include "low_battery.h"
 
 #include "esp_heap_caps.h"
@@ -413,6 +414,7 @@ static bool s_disconnectCleanupPending = false;
 // Recording the identity turns "something disconnected" into "THIS session
 // disconnected", which is the only form the abort can act on safely.
 static uint32_t s_cleanupForOwner = 0;
+static uint32_t s_restartRequestedMs;
 static bool s_advertisingRestartPending = false;
 static bool s_msdUpdatePending = false;
 
@@ -426,6 +428,7 @@ void requestTransferSessionCleanup(void) {
 }
 
 void requestAdvertisingRestart(void) {
+    if (!s_advertisingRestartPending) s_restartRequestedMs = od_hal_uptime_ms();
     s_advertisingRestartPending = true;
 }
 
@@ -484,6 +487,8 @@ static void pollActivity() {
     const bool lanSession = false;
 #endif
 
+    const uint32_t now = od_hal_uptime_ms();
+    static uint32_t inputWindowStart = now;
     if (!activityPrimed) {
         activityPrimed = true;
         (void)s_wakeActions.notePolledActivity(false, false, false);
@@ -502,8 +507,12 @@ static void pollActivity() {
         // later in the pass. It is the only trace here of a connect and drop between polls,
         // when connCount reads 0 both times. A WAKE draw's refresh also sets it, which
         // re-stamps the idle clock without counting as interaction.
-        if (s_wakeActions.notePolledActivity(linkActivity, dynamicChanged, s_advertisingRestartPending)) {
-            lastActivityMs = od_hal_uptime_ms();
+        if (linkActivity || s_advertisingRestartPending) inputWindowStart = now;
+        const bool allowInput = globalConfig.power_option.power_mode != 1 ||
+                                odAllowInputHold(now, inputWindowStart);
+        if (s_wakeActions.notePolledActivity(linkActivity, dynamicChanged && allowInput,
+                                             s_advertisingRestartPending)) {
+            lastActivityMs = now;
         }
     }
 
@@ -615,7 +624,14 @@ static void serviceBleAdvertisingRestart() {
         s_advertisingRestartPending = false;
         return;
     }
-    if (!ble.isReady()) return;                              // stack down; retry later
+    if (!ble.isReady()) {
+        if (globalConfig.power_option.power_mode == 1 &&
+            odRestartExpired(od_hal_uptime_ms(), s_restartRequestedMs)) {
+            od_log_warn("BLE unavailable: ending advertising restart hold");
+            s_advertisingRestartPending = false;
+        }
+        return;
+    }
     if (ble.isConnected()) {                                 // a client beat us to it
         s_advertisingRestartPending = false;
         return;
@@ -652,6 +668,13 @@ static void serviceBleEvents() {
     static uint32_t s_connectWorkDoneFor = 0;
     const uint32_t owner = linkOwnerWord();
     const LinkId ownerId = linkUnpackWord(owner);
+    static OdBatterySession session;
+    if (session.expired(ownerId.who == OWNER_BLE ? owner : 0, od_hal_uptime_ms()) &&
+        globalConfig.power_option.power_mode == 1 && globalConfig.power_option.deep_sleep_time_seconds &&
+        !epdRefreshInProgress && !od_smp_upload_held() && ble.instanceLive(ownerId.handle, ownerId.epoch)) {
+        abortToKnownState("battery BLE session limit", true, ownerId);
+        return;
+    }
     if (owner != 0 && ownerId.who == OWNER_BLE && owner != s_connectWorkDoneFor &&
         ble.instanceLive(ownerId.handle, ownerId.epoch)) {
         s_connectWorkDoneFor = owner;
@@ -705,7 +728,7 @@ static void serviceBleEvents() {
         // capability decision, so this site does not need to know whether the
         // stack re-arms the radio by itself. On such a target the flag is simply
         // cleared unserviced, later in this same pass.
-        s_advertisingRestartPending = true;
+        requestAdvertisingRestart();
     }
 }
 

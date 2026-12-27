@@ -49,6 +49,7 @@ static unsigned draws;
 static bool lowBatteryRequested;
 static bool lowVoltage;
 static bool i2cWriteFails;
+static bool rtcReadFails;
 static uint8_t rtcRegisters[16];
 static uint8_t savedCursor = OD_SLIDESHOW_NONE;
 static uint8_t stagedCursor = OD_SLIDESHOW_NONE;
@@ -197,6 +198,7 @@ int od_hal_i2c_write_read(uint8_t bus, uint8_t addr, const uint8_t *tx, uint16_t
                           uint8_t *rx, uint16_t rxLen)
 {
     assert(bus == 0u && addr == 0x51 && txLen == 1u && tx[0] + rxLen <= sizeof rtcRegisters);
+    if (rtcReadFails) return -1;
     std::memcpy(rx, rtcRegisters + tx[0], rxLen);
     return 0;
 }
@@ -830,6 +832,11 @@ static void testRtc()
 {
     globalConfig.sensor_count = 1u;
     globalConfig.sensors[0].sensor_type = OD_SENSOR_TYPE_PCF8563;
+    assert(rtcArmWake(120u) && rtcRegisters[14] == 0x82 && rtcRegisters[15] == 120);
+    assert(rtcArmWake(3600u) && rtcRegisters[14] == 0x83 && rtcRegisters[15] == 60);
+    rtcReadFails = true;
+    assert(!rtcArmWake(3600u) && rtcRegisters[1] == 0u);
+    rtcReadFails = false;
     for (uint8_t flags : {0x0a, 0x05}) {
         rtcRegisters[1] = flags;
         i2cWriteFails = true;
