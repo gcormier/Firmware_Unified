@@ -110,6 +110,17 @@ int main()
     connect(0);
     run(20);
     CHECK(serves_client());
+
+    CASE("a host reset retires an instance even without DISCONNECT");
+    const LinkId lost = linkOwnerId();
+    fake_nimble_link = false;
+    ble_hs_cfg.reset_cb(1);
+    CHECK(!ble.instanceLive(lost.handle, lost.epoch));
+    CHECK(ble.connectedCount() == 0u);
+    linkRelease(lost);
+    ble_hs_cfg.sync_cb();
+    run(1100);
+    CHECK(waits_for_client());
     return OD_CHECK_REPORT("esp32_ble_connect");
 }
 

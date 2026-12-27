@@ -3044,6 +3044,10 @@ foreach(loop_test IN ITEMS refresh press_in_refresh low_battery claim_deadline c
 endforeach()
 add_test(NAME esp32_main_loop_advertise_before_draw COMMAND od_esp32_main_loop_test advertise_before_draw)
 
+add_executable(od_drop_deadline_test ../../targets/esp32-idf/tools/test_drop_deadline.cpp)
+target_include_directories(od_drop_deadline_test PRIVATE ../../targets/esp32-idf/src)
+add_test(NAME esp32_drop_deadline COMMAND od_drop_deadline_test)
+
 # esp32_it8951: targets/esp32-idf/src/display_it8951.cpp on host fakes of the ESP-IDF calls it
 # makes (fake_esp32/). Panel geometry changes between transfers must never write past an
 # allocation, and a failed init must switch the panel supplies off. fake_esp32's IT8951 model
