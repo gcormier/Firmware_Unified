@@ -1456,6 +1456,10 @@ target_compile_options(od_esp32_fastepd_test PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)
 add_test(NAME esp32_fastepd COMMAND od_esp32_fastepd_test)
 
+add_executable(od_battery_guard_test ../../targets/esp32-idf/tools/test_battery_guard.cpp)
+target_include_directories(od_battery_guard_test PRIVATE ../../targets/esp32-idf/src)
+add_test(NAME esp32_battery_guard COMMAND od_battery_guard_test)
+
 # nordic_adv_watch: H2 -- a Nordic advertiser that stays down (latched od_adv_control fault, or
 # wanted and not running with nobody connected) resets after a bound; transients never do.
 add_executable(od_nordic_adv_watch_test nordic_adv_watch_test.c
