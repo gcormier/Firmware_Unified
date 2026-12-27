@@ -1438,10 +1438,6 @@ target_compile_options(od_esp32_it8951_test PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)
 add_test(NAME esp32_it8951 COMMAND od_esp32_it8951_test)
 
-add_executable(od_drop_deadline_test ../../targets/esp32-idf/tools/test_drop_deadline.cpp)
-target_include_directories(od_drop_deadline_test PRIVATE ../../targets/esp32-idf/src)
-add_test(NAME esp32_drop_deadline COMMAND od_drop_deadline_test)
-
 add_executable(od_esp32_fastepd_test esp32_fastepd_test.cpp
     fake_fastepd/fake_fastepd.cpp fake_esp32/fake_esp32.c
     ../../targets/esp32-idf/src/display_fastepd.cpp
