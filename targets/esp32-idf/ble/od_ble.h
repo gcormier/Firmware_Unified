@@ -221,6 +221,9 @@ void od_ble_evt_connect(uint16_t conn_handle);
  * reads back as the unrelated HCI "memory capacity exceeded". */
 void od_ble_evt_disconnect(uint16_t conn_handle, uint16_t reason);
 
+/* Host task, after GAP reset and before resynchronization. */
+void od_ble_evt_stack_reset(uint16_t reason);
+
 /* A central wrote the CCCD. Per-connection: a contender's subscribe must not be allowed to
  * clear or overwrite the incumbent's apparent notify-readiness. */
 void od_ble_evt_subscribe(uint16_t conn_handle, bool enabled);

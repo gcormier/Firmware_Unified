@@ -797,6 +797,9 @@ static void od_on_sync(void)
 static void od_on_reset(int reason)
 {
     ESP_LOGW(TAG, "NimBLE host reset, reason %d", reason);
+    // GAP has discarded every record. Retire unmatched instances before resync.
+    __atomic_store_n(&s_conn_count, (uint8_t)0, __ATOMIC_RELEASE);
+    od_ble_evt_stack_reset((uint16_t)reason);
     __atomic_store_n(&s_adv_reset_pending, (uint8_t)1, __ATOMIC_RELEASE);
 }
 

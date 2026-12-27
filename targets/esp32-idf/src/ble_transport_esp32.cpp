@@ -251,6 +251,13 @@ void od_ble_evt_disconnect(uint16_t conn_handle, uint16_t reason) {
     od_health_app_link_closed();
 }
 
+void od_ble_evt_stack_reset(uint16_t reason) {
+    for (const auto& instance : s_instances) {
+        const uint32_t word = __atomic_load_n(&instance.word, __ATOMIC_ACQUIRE);
+        if (word != 0) od_ble_evt_disconnect(linkUnpackWord(word).handle, reason);
+    }
+}
+
 void od_ble_evt_subscribe(uint16_t conn_handle, bool enabled) {
     // Requirement 2: per-link subscribe state. This used to (void) its connInfo and
     // write one global, so a contender's subscribe cleared or overwrote the
