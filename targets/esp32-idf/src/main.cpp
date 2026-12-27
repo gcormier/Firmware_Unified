@@ -18,6 +18,7 @@
 #include "ble_transport.h"
 #include "link_owner.h"
 #include "session_guard.h"
+#include "od_drop_deadline.h"
 #include "od_log.h"
 #include "od_action.h"
 #include "od_watchdog_app.h"
@@ -737,13 +738,25 @@ static void serviceContenderRefusal() {
     // per-entry loads, and would then be refused despite being the new owner. After
     // step 3 the candidate can no longer become owner, because each instance
     // attempts its claim exactly once and step 2 proved that attempt is over.
+    static OdDropDeadline drops[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
     const uint8_t cap = BleTransport::instanceCapacity();
     for (uint8_t i = 0; i < cap; i++) {
         const uint32_t w = ble.instanceWordAt(i);
-        if (w == 0) continue;
-        if (ble.instanceClaimDecidedWordAt(i) != w) continue;   // in flight, or slot reused
-        if (w == linkOwnerWord()) continue;                     // it won; not a contender
+        if (w == 0 || ble.instanceClaimDecidedWordAt(i) != w || w == linkOwnerWord()) {
+            drops[i] = {};
+            continue;
+        }
         const LinkId id = linkUnpackWord(w);
+        const auto action = drops[i].poll(w, od_hal_uptime_ms());
+        if (action == OdDropDeadline::Wait) continue;
+        if (action == OdDropDeadline::Expired && globalConfig.power_option.power_mode == 1 &&
+            globalConfig.power_option.deep_sleep_time_seconds > 0 && linkOwnerWord() == 0 &&
+            ble.instanceLive(id.handle, id.epoch) && !epdRefreshInProgress && !od_smp_upload_held()) {
+            od_log_warn("BLE drop stuck h=%u e=%u; forcing battery sleep",
+                        (unsigned)id.handle, (unsigned)id.epoch);
+            enterDeepSleep(true);
+            return;
+        }
         od_log_info("Refusing contender h=%u e=%u (slot held)", (unsigned)id.handle,
                     (unsigned)id.epoch);
         (void)ble.disconnect(id.handle, id.epoch);

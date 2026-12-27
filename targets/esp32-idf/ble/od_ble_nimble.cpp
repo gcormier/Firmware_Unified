@@ -801,6 +801,11 @@ static void od_on_sync(void)
 static void od_on_reset(int reason)
 {
     ESP_LOGW(TAG, "NimBLE host reset, reason %d", reason);
+    // GAP has deleted every stack connection. Retire any unmatched instances
+    // on this same host task before resync can publish a reused handle.
+    __atomic_store_n(&s_conn_count, (uint8_t)0, __ATOMIC_RELEASE);
+    od_ble_evt_stack_reset((uint16_t)reason);
+    od_ble_note_adv_ended();
 }
 
 static void od_host_task(void *param)
