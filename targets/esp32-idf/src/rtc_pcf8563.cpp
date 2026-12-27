@@ -1,4 +1,5 @@
 #include "rtc_pcf8563.h"
+#include "od_battery_guard.h"
 
 #include "display_service.h"   // initOrRestoreWireForBus()
 #include "od_hal_i2c.h"
@@ -95,6 +96,24 @@ bool rtcConsumeWake(void) {
            (ctrl2 & (RTC_CTRL2_TF | RTC_CTRL2_TIE)) == (RTC_CTRL2_TF | RTC_CTRL2_TIE);
 }
 
+static bool armCountdown(uint8_t bus, uint8_t addr, uint8_t ticks, uint8_t rate) {
+    const uint8_t mode = RTC_TIMER_ENABLE | rate;
+    uint8_t control[2] = {};
+    uint8_t timer[2] = {};
+    if (rtcWrite1(bus, addr, RTC_REG_TIMER, ticks) &&
+        rtcWrite1(bus, addr, RTC_REG_TIMER_CTRL, mode) &&
+        rtcWrite1(bus, addr, RTC_REG_CTRL2, RTC_CTRL2_TIE) &&
+        rtcRead(bus, addr, RTC_REG_CTRL1, control, sizeof(control)) &&
+        rtcRead(bus, addr, RTC_REG_TIMER_CTRL, timer, sizeof(timer)) &&
+        odCountdownArmed(control, timer, mode, ticks)) {
+        return true;
+    }
+    od_log_warn("RTC countdown verification failed: ctrl=%02x/%02x timer=%02x/%u; keeping power",
+                control[0], control[1], timer[0], timer[1]);
+    (void)rtcQuiesce(bus, addr);
+    return false;
+}
+
 bool rtcArmWake(uint32_t seconds) {
     if (seconds == 0 || !rtcWakeConfigured()) return false;
     // The minute+hour alarm matches within 24 h, so a longer sleep would wake early. Keep the
@@ -111,15 +130,11 @@ bool rtcArmWake(uint32_t seconds) {
         return false;
     }
     if (seconds <= 255) {
-        return rtcWrite1(bus, addr, RTC_REG_TIMER, (uint8_t)seconds) &&
-               rtcWrite1(bus, addr, RTC_REG_TIMER_CTRL, RTC_TIMER_ENABLE | RTC_TIMER_1HZ) &&
-               rtcWrite1(bus, addr, RTC_REG_CTRL2, RTC_CTRL2_TIE);
+        return armCountdown(bus, addr, (uint8_t)seconds, RTC_TIMER_1HZ);
     }
     const uint32_t minutes = (seconds + 59) / 60;
     if (minutes <= 255) {
-        return rtcWrite1(bus, addr, RTC_REG_TIMER, (uint8_t)minutes) &&
-               rtcWrite1(bus, addr, RTC_REG_TIMER_CTRL, RTC_TIMER_ENABLE | RTC_TIMER_1_60HZ) &&
-               rtcWrite1(bus, addr, RTC_REG_CTRL2, RTC_CTRL2_TIE);
+        return armCountdown(bus, addr, (uint8_t)minutes, RTC_TIMER_1_60HZ);
     }
     // Beyond 255 min (deep_sleep_time_seconds tops out near 18 h): minute+hour alarm, which
     // matches once within the next 24 h.
