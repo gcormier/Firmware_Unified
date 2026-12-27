@@ -41,7 +41,6 @@
 #include "od_hal_sleep.h"
 #include "od_sleep_hold.h"
 #include "low_battery.h"
-#include "od_battery_guard.h"
 
 #include "esp_heap_caps.h"
 #include "sdkconfig.h"
@@ -387,7 +386,6 @@ static bool s_disconnectCleanupPending = false;
 // disconnected", which is the only form the abort can act on safely.
 static uint32_t s_cleanupForOwner = 0;
 static bool s_advertisingRestartPending = false;
-static uint32_t s_restartRequestedMs;
 static bool s_msdUpdatePending = false;
 
 void requestTransferSessionCleanup(void) {
@@ -400,7 +398,6 @@ void requestTransferSessionCleanup(void) {
 }
 
 void requestAdvertisingRestart(void) {
-    if (!s_advertisingRestartPending) s_restartRequestedMs = od_hal_uptime_ms();
     s_advertisingRestartPending = true;
 }
 
@@ -459,15 +456,14 @@ static void pollActivity() {
     const bool lanSession = false;
 #endif
 
-    static uint32_t inputWindowStart;
-    const uint32_t now = od_hal_uptime_ms();
     if (!activityPrimed) {
-        inputWindowStart = now;
         activityPrimed = true;
     } else if (commandHead != prevCommandHead ||
                responseHead != prevResponseHead ||
                connCount != prevConnCount ||
                lanSession != prevLanSession ||
+               // Button presses and touch events land here before advertising.
+               memcmp(prevDynamic, dynamicreturndata, sizeof(prevDynamic)) != 0 ||
                // Set by onDisconnect and cleared further down this loop, so it is
                // the only trace of a connect+drop that lands entirely between two
                // passes — connCount reads 0 on both sides of such a blip.
@@ -475,11 +471,7 @@ static void pollActivity() {
                // A live link or unfinished work is activity in itself, not just its edges.
                connCount > 0 || lanSession ||
                od_rxq_pending() || od_txq_depth() > 0u) {
-        inputWindowStart = now;
-        lastActivityMs = now;
-    } else if (memcmp(prevDynamic, dynamicreturndata, sizeof(prevDynamic)) != 0 &&
-               (globalConfig.power_option.power_mode != 1 || odAllowInputHold(now, inputWindowStart))) {
-        lastActivityMs = now;
+        lastActivityMs = od_hal_uptime_ms();
     }
 
     prevCommandHead = commandHead;
@@ -590,14 +582,7 @@ static void serviceBleAdvertisingRestart() {
         s_advertisingRestartPending = false;
         return;
     }
-    if (!ble.isReady()) {
-        if (globalConfig.power_option.power_mode == 1 &&
-            odRestartExpired(od_hal_uptime_ms(), s_restartRequestedMs)) {
-            od_log_warn("BLE unavailable: ending advertising restart hold");
-            s_advertisingRestartPending = false;
-        }
-        return;
-    }
+    if (!ble.isReady()) return;                              // stack down; retry later
     if (ble.isConnected()) {                                 // a client beat us to it
         s_advertisingRestartPending = false;
         return;
@@ -634,13 +619,6 @@ static void serviceBleEvents() {
     static uint32_t s_connectWorkDoneFor = 0;
     const uint32_t owner = linkOwnerWord();
     const LinkId ownerId = linkUnpackWord(owner);
-    static OdBatterySession session;
-    if (session.expired(ownerId.who == OWNER_BLE ? owner : 0, od_hal_uptime_ms()) &&
-        globalConfig.power_option.power_mode == 1 && globalConfig.power_option.deep_sleep_time_seconds &&
-        !epdRefreshInProgress && !od_smp_upload_held() && ble.instanceLive(ownerId.handle, ownerId.epoch)) {
-        abortToKnownState("battery BLE session limit", true, ownerId);
-        return;
-    }
     if (owner != 0 && ownerId.who == OWNER_BLE && owner != s_connectWorkDoneFor &&
         ble.instanceLive(ownerId.handle, ownerId.epoch)) {
         s_connectWorkDoneFor = owner;
@@ -693,7 +671,7 @@ static void serviceBleEvents() {
         // capability decision, so this site does not need to know whether the
         // stack re-arms the radio by itself. On such a target the flag is simply
         // cleared unserviced, later in this same pass.
-        requestAdvertisingRestart();
+        s_advertisingRestartPending = true;
     }
 }
 
