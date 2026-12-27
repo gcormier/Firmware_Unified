@@ -61,6 +61,9 @@ have_tsan() {
     gcc -fsanitize=thread "$OUT/tsan_probe.c" -o "$OUT/tsan_probe" 2>/dev/null
 }
 
+g++ "${CXXFLAGS[@]}" -fsanitize=undefined,address tools/test_ble_presence.cpp -o "$OUT/test_ble_presence"
+"$OUT/test_ble_presence"
+
 echo "==> link_owner: ASan + UBSan"
 g++ "${CXXFLAGS[@]}" -fsanitize=undefined,address "${SRCS[@]}" -o "$OUT/test_link_owner" -pthread
 "$OUT/test_link_owner"
